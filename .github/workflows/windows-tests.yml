@@ -1,0 +1,50 @@
+name: Windows tool checks
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: studio-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    if: github.event.repository.private == false
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Test the renderer and resume logic
+        run: python -m unittest discover -s tests -v
+      - name: Verify PowerShell argument handling without Blender or a GPU
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stub = Join-Path $env:RUNNER_TEMP 'Test launcher.ps1'
+          $env:STUDIO_PROBE = Join-Path $env:RUNNER_TEMP 'probe.json'
+          @'
+          $args | ConvertTo-Json | Set-Content -LiteralPath $env:STUDIO_PROBE
+          exit 0
+          '@ | Set-Content -LiteralPath $stub
+          $manifest = (Resolve-Path .\examples\project.json).Path
+          $renderer = (Resolve-Path .\studio\render.py).Path
+          $options = @{ Blender = $stub; Project = $manifest; Shot = 'intro' }
+          .\Render.ps1 @options -Inspect
+          $actual = Get-Content -Raw -LiteralPath $env:STUDIO_PROBE | ConvertFrom-Json
+          if ($actual[-1] -ne '--inspect' -or $actual -notcontains $renderer -or $actual -notcontains $manifest) {
+            throw 'Inspect command or path forwarding failed'
+          }
+          .\Render.ps1 @options -First 1 -Last 1 -Samples 8 -Percent 25
+          $actual = Get-Content -Raw -LiteralPath $env:STUDIO_PROBE | ConvertFrom-Json
+          $expected = @('--background','--factory-startup','--disable-autoexec','--python-exit-code','1',
+            '--python',$renderer,'--','--project',$manifest,'--shot','intro','--samples','8',
+            '--device','NVIDIA','--percent','25','--format','PNG','--revision','1','--range','1','1')
+          if (($actual -join '|') -cne ($expected -join '|')) { throw 'Frame arguments differ' }
+          Write-Output 'Launcher argument checks passed'
