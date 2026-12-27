@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "shots": {
+    "intro": {
+      "scene": "scenes/intro.blend",
+      "camera": "Camera",
+      "start": 1,
+      "end": 72,
+      "fps": 24,
+      "width": 1920,
+      "height": 1080
+    }
+  }
+}
